@@ -76,7 +76,7 @@ O token MCP não precisa ser memorizável. Deve ser aleatório, exclusivo e dif�
 
 ## 1. Obter sua chave Garmin
 
-A chave usada por este projeto é a **Garmin Personal API key** — não é a senha da sua conta Garmin, nem um token de acesso MCP.
+A chave usada por este projeto é a **Garmin Connect Personal API key** — não é a senha da sua conta Garmin, nem um token de acesso MCP. A API Pessoal é destinada ao acesso individual aos próprios dados, não a um serviço comercial multiusuário. Cada pessoa gera sua própria chave.
 
 1. Entre no Garmin Connect pelo navegador.
 2. Acesse a área oficial da Garmin para a Personal API: [Garmin Connect Developer Program](https://developer.garmin.com/gc-developer-program/).
@@ -192,27 +192,29 @@ A interface e os nomes dos menus do Muse podem mudar. Se o produto ou sua conta 
 
 ### Claude (Anthropic)
 
-O Claude oferece conectores personalizados/remotos em determinadas experiências e planos. A disponibilidade de conectores MCP e os métodos de autenticação aceitos podem variar entre Claude.ai, Claude Desktop, planos e versões.
+A documentação atual da Anthropic informa que conectores personalizados via MCP remoto estão disponíveis no Claude (incluindo planos Free, Pro, Max, Team e Enterprise, com limites que variam). O Claude aceita API key enviada como Bearer.
 
-1. Consulte a documentação oficial de conectores MCP do Claude: [Anthropic Support](https://support.anthropic.com/) e [Claude MCP documentation](https://docs.anthropic.com/).
-2. Verifique se a sua versão permite adicionar um servidor MCP remoto por Streamable HTTP e configurar um cabeçalho Bearer/API key.
-3. Se a interface oferecer autenticação por token ou cabeçalho customizado, use `Authorization: Bearer SEU_MCP_ACCESS_TOKEN`.
-4. Se exigir OAuth e não permitir Bearer/API key, esta versão do servidor não se conecta diretamente por esse fluxo. Não cole o token em uma conversa para contornar a limitação.
+1. No Claude, abra **Settings → Connectors** (em algumas interfaces: **Customize → Connectors**).
+2. Clique em **Add custom connector**.
+3. Informe o endereço completo da sua instância, incluindo `/mcp`: `https://SEU-SERVICO.onrender.com/mcp`.
+4. Em autenticação, selecione **API key**.
+5. Em **Send as**, selecione **Authorization: Bearer**.
+6. Cole seu `MCP_ACCESS_TOKEN` no campo seguro e clique em **Add**.
+7. Habilite o conector na conversa e teste primeiro `ping` e `get_recent_activities`.
 
-Não presumimos que todos os clientes Claude aceitem a mesma configuração. Confirme os requisitos da versão que você utiliza antes de configurar.
+A interface pode mudar. Siga o guia oficial atualizado: [Get started with custom connectors using remote MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
 ### ChatGPT (OpenAI)
 
-O suporte a servidores MCP personalizados depende do plano e do workspace. A documentação oficial atual da OpenAI descreve conexões MCP personalizadas principalmente para workspaces **ChatGPT Business e Enterprise/Edu**, via web, com permissões administrativas e configuração do servidor. A disponibilidade pode mudar; confira a documentação antes de começar.
+O ChatGPT oferece conexão com servidores MCP personalizados em workspaces compatíveis, mas há uma limitação importante para este projeto: a documentação da interface do ChatGPT lista autenticação OAuth (e opções sem autenticação/mista), não um campo genérico para cadastrar uma API key Bearer estática como a usada por este servidor.
 
-1. Consulte: [Conectar servidores MCP personalizados no ChatGPT](https://help.openai.com/pt-br/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
-2. Verifique se seu plano/workspace permite criar um app ou conector MCP personalizado.
-3. Na área de Plugins/Apps indicada pela documentação, adicione um servidor MCP personalizado.
-4. Informe a URL HTTPS completa terminada em `/mcp`.
-5. Configure a autenticação compatível com Bearer/API key, se oferecida pela interface.
-6. Revise as ferramentas detectadas e teste as chamadas de leitura.
+Por isso, **a conexão direta pelo ChatGPT não está garantida com a configuração atual**. Não remova a autenticação do servidor para tentar contornar isso: ela protege seus dados Garmin.
 
-**Importante:** a conexão direta com MCP personalizado não está disponível em todos os planos individuais do ChatGPT. Se a sua conta não mostrar a opção, isso é uma limitação de disponibilidade do produto/plano, não um erro deste servidor. Não confunda a conexão de um MCP remoto com a instalação de um GPT personalizado ou com o uso de um conector nativo.
+- Consulte a disponibilidade e os requisitos oficiais: [Conectar servidores MCP personalizados no ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+- A conexão é feita pelo ChatGPT na web e depende do plano e das permissões do workspace (Business e Enterprise/Edu, conforme a documentação atual).
+- Para conectar diretamente pelo ChatGPT, o servidor precisaria de um método de autenticação compatível com a interface, como OAuth. OAuth não está implementado neste projeto atualmente.
+
+**Alternativa:** usar o servidor pela OpenAI API/Responses API em uma aplicação própria que consiga fornecer a credencial de autorização no campo de MCP apropriado. Isso exige desenvolvimento e não é a instalação simples descrita neste guia.
 
 ### Outros clientes MCP
 
