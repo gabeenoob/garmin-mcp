@@ -49,6 +49,7 @@ A interpretação dos dados é feita pelo assistente de IA. O servidor consulta 
 | `get_vo2_max_history` | Histórico oficial de VO2 máximo. |
 | `get_heart_rate_zones` | Zonas cardíacas configuradas no Garmin Connect. |
 | `get_activity_types` | Tipos de atividade reconhecidos pela Garmin. |
+| `get_garmin_coach_week` | Consulta planos ativos e a programação de treinos do Garmin Coach para uma data de referência. |
 
 As ferramentas aceitam parâmetros como datas, quantidade de atividades e paginação, conforme o schema de cada ferramenta.
 
