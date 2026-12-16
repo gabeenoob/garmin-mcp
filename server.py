@@ -321,6 +321,61 @@ def get_daily_health_history(start_date: str | None = None,
     })
 
 
+
+@mcp.tool()
+def get_garmin_coach_week(calendar_date: str | None = None,
+                          first_day_of_week: str = "monday") -> str:
+    """
+    Consulta a programação semanal disponibilizada pelo Garmin Coach.
+    Retorna os planos ativos e os treinos programados na janela que a Garmin
+    disponibilizar para a data informada. Sem data, usa hoje.
+    Inclui metadados do plano e resumos dos treinos; não cria nem altera treinos.
+    """
+    target_date = date.fromisoformat(calendar_date) if calendar_date else date.today()
+    if first_day_of_week not in ("monday", "sunday"):
+        return "Erro: first_day_of_week deve ser 'monday' ou 'sunday'."
+
+    query = {
+        "query": (
+            f'query{{trainingPlanScalar(calendarDate:"{target_date.isoformat()}", '
+            f'lang:"en-US", firstDayOfWeek:"{first_day_of_week}")}}'
+        )
+    }
+    token = get_garmin_token()
+    with httpx.Client(timeout=HTTP_TIMEOUT) as client:
+        response = client.post(
+            f"{BASE_URL}/graphql-gateway/graphql",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+            json=query,
+        )
+        response.raise_for_status()
+        payload = response.json()
+
+    if payload.get("errors"):
+        return _json({
+            "erro": "Garmin retornou erros na consulta do Garmin Coach.",
+            "detalhes": payload["errors"],
+        })
+
+    data = payload.get("data") or {}
+    plans = data.get("trainingPlanScalar")
+    if plans is None:
+        return _json({
+            "data_disponivel": False,
+            "mensagem": "A Garmin não retornou dados do Garmin Coach para esta data.",
+            "resposta": payload,
+        })
+
+    return _json({
+        "data_referencia": target_date.isoformat(),
+        "primeiro_dia_da_semana": first_day_of_week,
+        "planos": plans,
+    })
+
 @mcp.tool()
 def get_vo2_max_history(start_date: str | None = None,
                         end_date: str | None = None) -> str:
