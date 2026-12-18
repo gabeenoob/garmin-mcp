@@ -21,6 +21,8 @@ TOKEN_URL = (
     f"{BASE_URL}/personalapitoken-service/"
     "personal-api/personal-api-key/token"
 )
+TOKEN_PROXY_URL = os.getenv("GARMIN_TOKEN_PROXY_URL")
+TOKEN_PROXY_SECRET = os.getenv("GARMIN_TOKEN_PROXY_SECRET")
 
 mcp = MCPServer("Garmin Connect")
 
@@ -63,10 +65,16 @@ def get_garmin_token() -> str:
         return _cached_token
 
     with httpx.Client(timeout=HTTP_TIMEOUT) as client:
-        response = client.post(
-            TOKEN_URL,
-            headers={"Authorization": f"ApiKey {API_KEY}"}
+        if TOKEN_PROXY_URL and TOKEN_PROXY_SECRET:
+            response = client.post(
+                TOKEN_PROXY_URL,
+                headers={"X-Proxy-Secret": TOKEN_PROXY_SECRET},
         )
+        else:
+            response = client.post(
+                TOKEN_URL,
+                headers={"Authorization": f"ApiKey {API_KEY}"}
+            )
         response.raise_for_status()
         token = response.text.strip()
 
