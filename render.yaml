@@ -12,3 +12,7 @@ services:
         sync: false
       - key: MCP_ACCESS_TOKEN
         sync: false
+      - key: GARMIN_TOKEN_PROXY_URL
+      sync: false
+    - key: GARMIN_TOKEN_PROXY_SECRET
+    sync: false
