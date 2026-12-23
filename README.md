@@ -51,6 +51,8 @@ A interpretação dos dados é feita pelo assistente de IA. O servidor consulta 
 | `get_activity_types` | Tipos de atividade reconhecidos pela Garmin. |
 | `get_garmin_coach_week` | Consulta planos ativos e a programação de treinos do Garmin Coach para uma data de referência. |
 
+> **Experimental:** esta ferramenta depende de um endpoint que a Garmin não expõe na Personal API e atualmente retorna HTTP 404. Ela fica no código para o caso de a Garmin liberar o acesso; os treinos do Garmin Coach continuam visíveis no aplicativo Garmin Connect.
+
 As ferramentas aceitam parâmetros como datas, quantidade de atividades e paginação, conforme o schema de cada ferramenta.
 
 **Integridade dos dados:** os valores são retornados a partir das respostas da Garmin. O projeto não inventa métricas nem calcula Training Readiness, Training Status ou Training Load. Se a Garmin não fornecer um dado, ele deve ser tratado como indisponível — não como zero. A identificação de exercícios individuais em atividades de musculação pode não ser confiável nos dados de origem.
@@ -346,3 +348,15 @@ Este projeto é independente e não é afiliado, patrocinado ou oficialmente man
 - Render Free: https://render.com/docs/free
 - OpenAI — MCP personalizado: https://help.openai.com/pt-br/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
 - Anthropic — documentação: https://docs.anthropic.com/
+
+## Encontrou um problema? Conta pra gente
+
+Este projeto é mantido por uma pessoa só e testado em uso real, então erros acontecem — principalmente em hospedagem na nuvem, limites de consulta da Garmin e mudanças nos endpoints dela.
+
+Se algo não funcionar para você, abra uma issue em https://github.com/gabeenoob/garmin-mcp/issues contando:
+
+- o que você tentou fazer e em qual hospedagem (Render, local, outra);
+- a mensagem de erro completa (sem nenhuma chave, token ou senha);
+- o que você esperava que acontecesse.
+
+Críticas e sugestões também são bem-vindas no mesmo lugar. Eu leio tudo e respondo conforme consigo — relatos bem descritos viram correção no código e melhoria nesta documentação.
