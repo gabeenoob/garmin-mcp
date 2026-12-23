@@ -249,6 +249,44 @@ http://127.0.0.1:8000/mcp
 
 O servidor exige o cabeçalho Bearer também localmente. Para conectar um cliente externo pela internet, não basta usar localhost: hospede o serviço em um ambiente acessível por HTTPS ou use um túnel seguro compatível com o cliente.
 
+## Erro 500 ao gerar o token em hospedagem na nuvem (proxy opcional)
+
+Em alguns provedores de nuvem, o endpoint de token da Garmin Personal API retorna HTTP 500 mesmo com uma chave válida, dependendo do IP de saída da hospedagem. Se isso acontecer com a sua instância (o `ping` falha na autenticação e os logs mostram HTTP 500 na chamada de token), você pode rotear só essa chamada por um proxy simples, por exemplo um Cloudflare Worker gratuito:
+
+1. Crie um Worker com o código abaixo.
+2. Cadastre nele dois segredos: `GARMIN_PERSONAL_API_KEY` (a sua chave) e `PROXY_SECRET` (um segredo aleatório forte, inventado por você).
+3. No servidor MCP, defina `GARMIN_TOKEN_PROXY_URL` com a URL do Worker terminada em `/token` e `GARMIN_TOKEN_PROXY_SECRET` com o mesmo valor de `PROXY_SECRET`.
+
+```js
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (request.method !== "POST" || url.pathname !== "/token") {
+      return new Response("Not found", { status: 404 });
+    }
+    const supplied = request.headers.get("X-Proxy-Secret") || "";
+    const expected = env.PROXY_SECRET || "";
+    let diff = supplied.length ^ expected.length;
+    for (let i = 0; i < Math.max(supplied.length, expected.length); i++) {
+      diff |= (supplied.charCodeAt(i) || 0) ^ (expected.charCodeAt(i) || 0);
+    }
+    if (!expected || diff !== 0) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+    const garmin = await fetch(
+      "https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token",
+      { method: "POST", headers: { Authorization: `ApiKey ${env.GARMIN_PERSONAL_API_KEY}` } }
+    );
+    return new Response(await garmin.text(), {
+      status: garmin.status,
+      headers: { "Cache-Control": "no-store" },
+    });
+  },
+};
+```
+
+Sem essas variáveis, o servidor chama a Garmin diretamente, como antes. O proxy só transporta a geração do token; os dados continuam vindo direto da Garmin para o seu servidor. Nunca coloque a sua chave no código do Worker nem no repositório: ela fica só nos segredos do Worker e nas variáveis do servidor.
+
 ## Limitações conhecidas
 
 - A disponibilidade e o formato dos dados dependem da Garmin Personal API e da conta do usuário.
