@@ -287,11 +287,28 @@ export default {
 
 Sem essas variáveis, o servidor chama a Garmin diretamente, como antes. O proxy só transporta a geração do token; os dados continuam vindo direto da Garmin para o seu servidor. Nunca coloque a sua chave no código do Worker nem no repositório: ela fica só nos segredos do Worker e nas variáveis do servidor.
 
-## Enviar treinos ao relógio (opcional, não oficial)
+## Enviar treinos ao relógio
 
-A Personal API da Garmin é somente leitura: ela não cria treinos. Criar, agendar e enviar um treino estruturado ao relógio só é possível pelo login da conta usado pelo aplicativo Garmin Connect. Este servidor inclui ferramentas opcionais para isso (`create_running_workout`, `list_workouts`, `schedule_workout`, `push_workout_to_device`, `delete_workout`), usando a biblioteca comunitária `garminconnect`.
+Duas rotas, nesta ordem de preferência:
 
-Elas ficam **desativadas por padrão**. Para ativar na sua instância, defina `GARMIN_EMAIL` e `GARMIN_PASSWORD` nas variáveis secretas do seu servidor. Entenda os riscos antes: é um caminho não oficial, fora dos termos da API oficial da Garmin, os endpoints internos podem mudar sem aviso, e a senha da sua conta passa a existir como segredo na sua hospedagem. Quem não definir essas variáveis continua com um servidor somente leitura, como antes.
+### 1. Oficial: Training API (recomendada)
+
+Com um app aprovado no Garmin Connect Developer Program (tier Starter), o servidor cria treinos estruturados de corrida com alvo de frequência cardíaca, agenda no calendário, edita, desagenda e exclui — tudo pela API oficial, sem guardar a senha da sua conta.
+
+Ferramentas: `create_running_workout`, `schedule_workout`, `get_scheduled_workouts`, `unschedule_workout`, `get_workout`, `update_running_workout`, `delete_workout` e `get_user_permissions`.
+
+Para ativar na sua instância:
+
+1. No portal de desenvolvedores da Garmin, crie um app de avaliação com as APIs Training (e Activity/Health se quiser) e redirect URI `https://SEU-SERVIDOR/oauth/callback`.
+2. Cadastre `GARMIN_CLIENT_ID` e `GARMIN_CLIENT_SECRET` nas variáveis secretas do servidor.
+3. Abra `https://SEU-SERVIDOR/oauth/start`, autorize na tela da Garmin deixando **Workout Import** ligado.
+4. Cadastre o token exibido como `GARMIN_REFRESH_TOKEN`. Ele dura cerca de 90 dias com rotação automática; se expirar, repita a autorização.
+
+O treino agendado sincroniza para o relógio quando você abre o aplicativo Garmin Connect. Treinos criados pelo Garmin Coach são gerenciados pela Garmin: este servidor lê e altera os treinos que ele próprio criou/agendou.
+
+### 2. Não oficial: login da conta (opcional, desligada por padrão)
+
+A Personal API da Garmin é somente leitura. Como alternativa para quem não tem app aprovado, há ferramentas opcionais (`list_workouts`, `push_workout_to_device`) usando a biblioteca comunitária `garminconnect`, ativadas apenas se você definir `GARMIN_EMAIL` e `GARMIN_PASSWORD` nas variáveis secretas da sua instância. Entenda os riscos: caminho não oficial, fora dos termos da API oficial, endpoints internos podem mudar sem aviso e a senha da conta passa a existir como segredo na hospedagem. Sem essas variáveis, nada disso roda.
 
 ## Limitações conhecidas
 
