@@ -536,6 +536,10 @@ def create_running_workout(name: str,
             workoutSteps=steps,
         )],
     )
+    if _official_configured():
+        return _json(_official_create_running_workout(
+            name, warmup_minutes, repeat, work_minutes, hr_low, hr_high,
+            recovery_minutes, cooldown_minutes))
     result = _get_workout_client().upload_running_workout(workout)
     return _json(result)
 
@@ -550,6 +554,10 @@ def list_workouts(limit: int = 20) -> str:
 def schedule_workout(workout_id: str, date_str: str) -> str:
     """Agenda um treino existente no calendário Garmin (data AAAA-MM-DD)."""
     date.fromisoformat(date_str)
+    if _official_configured():
+        return _json(_official_request(
+            "POST", "https://apis.garmin.com/training-api/schedule/",
+            {"workoutId": int(workout_id), "date": date_str}))
     return _json(_get_workout_client().schedule_workout(workout_id, date_str))
 
 
@@ -565,7 +573,192 @@ def push_workout_to_device(workout_id: str) -> str:
 @mcp.tool()
 def delete_workout(workout_id: str) -> str:
     """Exclui um treino da biblioteca do Garmin Connect."""
+    if _official_configured():
+        return _json(_official_request(
+            "DELETE",
+            f"https://apis.garmin.com/training-api/workout/v2/{workout_id}"))
     return _json(_get_workout_client().delete_workout(workout_id))
+
+# --- Official Training API (Garmin Connect Developer Program) ---------------
+# Preferred workout-writing route: OAuth 2.0 + PKCE with the operator's own
+# approved app. Configure GARMIN_CLIENT_ID, GARMIN_CLIENT_SECRET and, after
+# authorizing once at /oauth/start, GARMIN_REFRESH_TOKEN as secret env vars.
+# The user grants WORKOUT_IMPORT on Garmin's consent screen; no account
+# password is ever stored. Refresh tokens rotate and last ~90 days; when one
+# expires, authorize again at /oauth/start and update the env var.
+import base64 as _base64
+import hashlib as _hashlib
+import secrets as _secrets
+import urllib.parse as _urlparse
+
+_oauth_pending: dict[str, str] = {}
+_official_token: dict = {}
+
+
+def _official_configured() -> bool:
+    return bool(os.getenv("GARMIN_CLIENT_ID") and os.getenv("GARMIN_CLIENT_SECRET")
+                and os.getenv("GARMIN_REFRESH_TOKEN"))
+
+
+def _official_access_token() -> str:
+    now = time.time()
+    if _official_token.get("access_token") and _official_token.get("expires_at", 0) > now + 60:
+        return _official_token["access_token"]
+    client_id = os.getenv("GARMIN_CLIENT_ID")
+    client_secret = os.getenv("GARMIN_CLIENT_SECRET")
+    refresh = _official_token.get("refresh_token") or os.getenv("GARMIN_REFRESH_TOKEN")
+    if not (client_id and client_secret and refresh):
+        raise RuntimeError(
+            "Training API oficial não configurada: defina GARMIN_CLIENT_ID, "
+            "GARMIN_CLIENT_SECRET e GARMIN_REFRESH_TOKEN (autorize em /oauth/start)."
+        )
+    basic = _base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    response = httpx.post(
+        "https://diauth.garmin.com/di-oauth2-service/oauth/token",
+        headers={"Authorization": f"Basic {basic}",
+                 "Content-Type": "application/x-www-form-urlencoded"},
+        data={"grant_type": "refresh_token", "refresh_token": refresh,
+              "client_id": client_id},
+        timeout=30,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    _official_token.update(
+        access_token=payload["access_token"],
+        refresh_token=payload.get("refresh_token", refresh),
+        expires_at=now + int(payload.get("expires_in", 86400)),
+    )
+    return _official_token["access_token"]
+
+
+def _official_request(method: str, url: str, payload: dict | None = None) -> dict:
+    response = httpx.request(
+        method, url,
+        headers={"Authorization": f"Bearer {_official_access_token()}",
+                 "Content-Type": "application/json"},
+        json=payload, timeout=30,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError(f"Training API {method} {url} -> HTTP "
+                           f"{response.status_code}: {response.text[:300]}")
+    return response.json() if response.content else {"status": response.status_code}
+
+
+def _official_step(order: int, intensity: str, minutes: float,
+                   hr_low: int | None = None, hr_high: int | None = None) -> dict:
+    step = {
+        "type": "WorkoutStep", "stepOrder": order, "intensity": intensity,
+        "description": "", "durationType": "TIME",
+        "durationValue": int(minutes * 60), "durationValueType": None,
+        "targetType": "OPEN", "targetValue": None,
+        "targetValueLow": None, "targetValueHigh": None, "targetValueType": None,
+        "secondaryTargetType": None, "secondaryTargetValue": None,
+        "secondaryTargetValueLow": None, "secondaryTargetValueHigh": None,
+        "secondaryTargetValueType": None, "strokeType": None, "drillType": None,
+        "equipmentType": None, "exerciseCategory": None, "exerciseName": None,
+        "weightValue": None, "weightDisplayUnit": None,
+    }
+    if hr_low and hr_high:
+        step.update(targetType="HEART_RATE", targetValueLow=float(hr_low),
+                    targetValueHigh=float(hr_high))
+    return step
+
+
+def _official_create_running_workout(name, warmup_minutes, repeat, work_minutes,
+                                     hr_low, hr_high, recovery_minutes,
+                                     cooldown_minutes) -> dict:
+    steps, order = [], 1
+    if warmup_minutes > 0:
+        steps.append(_official_step(order, "WARMUP", warmup_minutes)); order += 1
+    work = _official_step(order, "INTERVAL" if repeat > 1 else "ACTIVE",
+                          work_minutes, hr_low, hr_high)
+    if repeat > 1:
+        recovery = _official_step(order + 1, "RECOVERY", recovery_minutes)
+        steps.append({"type": "WorkoutRepeatStep", "stepOrder": order,
+                      "repeatType": "REPEAT_UNTIL_STEPS_CMPLT",
+                      "repeatValue": repeat, "steps": [work, recovery]})
+        order += 2
+    else:
+        steps.append(work); order += 1
+    if cooldown_minutes > 0:
+        steps.append(_official_step(order, "COOLDOWN", cooldown_minutes))
+    total = int((warmup_minutes + repeat * work_minutes
+                 + (repeat * recovery_minutes if repeat > 1 else 0)
+                 + cooldown_minutes) * 60)
+    payload = {
+        "workoutName": name, "description": name, "sport": "RUNNING",
+        "estimatedDurationInSecs": total, "estimatedDistanceInMeters": None,
+        "poolLength": None, "poolLengthUnit": None,
+        "workoutProvider": "garmin-mcp", "workoutSourceId": "garmin-mcp",
+        "isSessionTransitionEnabled": False,
+        "segments": [{"segmentOrder": 1, "sport": "RUNNING",
+                      "poolLength": None, "poolLengthUnit": None,
+                      "estimatedDurationInSecs": total,
+                      "estimatedDistanceInMeters": None, "steps": steps}],
+    }
+    return _official_request(
+        "POST", "https://apis.garmin.com/workoutportal/workout/v2", payload)
+
+
+async def _oauth_route(scope, receive, send) -> bool:
+    """Handle /oauth/start and /oauth/callback. Returns True if handled."""
+    path = scope.get("path", "")
+    if path not in ("/oauth/start", "/oauth/callback"):
+        return False
+    client_id = os.getenv("GARMIN_CLIENT_ID", "")
+    client_secret = os.getenv("GARMIN_CLIENT_SECRET", "")
+    redirect_uri = os.getenv("GARMIN_REDIRECT_URI", "")
+    if not redirect_uri:
+        host = next((v.decode("latin-1") for k, v in scope.get("headers", [])
+                     if k.lower() == b"host"), "")
+        redirect_uri = f"https://{host}/oauth/callback"
+
+    async def reply(status: int, body: str, headers=()):
+        data = body.encode()
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"text/html; charset=utf-8"),
+                                (b"content-length", str(len(data)).encode()),
+                                *headers]})
+        await send({"type": "http.response.body", "body": data})
+
+    if not (client_id and client_secret):
+        await reply(503, "Defina GARMIN_CLIENT_ID e GARMIN_CLIENT_SECRET primeiro.")
+        return True
+    if path == "/oauth/start":
+        verifier = _secrets.token_urlsafe(64)
+        state = _secrets.token_urlsafe(24)
+        _oauth_pending[state] = verifier
+        challenge = _base64.urlsafe_b64encode(
+            _hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        query = _urlparse.urlencode({
+            "client_id": client_id, "code_challenge": challenge,
+            "code_challenge_method": "S256", "response_type": "code",
+            "redirect_uri": redirect_uri, "state": state})
+        await reply(302, "", [(b"location",
+                               f"https://connect.garmin.com/oauth2Confirm?{query}".encode())])
+        return True
+    params = dict(_urlparse.parse_qsl(scope.get("query_string", b"").decode()))
+    verifier = _oauth_pending.pop(params.get("state", ""), None)
+    if not verifier or "code" not in params:
+        await reply(400, "Autorização inválida ou expirada. Recomece em /oauth/start.")
+        return True
+    basic = _base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    response = httpx.post(
+        "https://diauth.garmin.com/di-oauth2-service/oauth/token",
+        headers={"Authorization": f"Basic {basic}",
+                 "Content-Type": "application/x-www-form-urlencoded"},
+        data={"grant_type": "authorization_code", "code": params["code"],
+              "code_verifier": verifier, "redirect_uri": redirect_uri,
+              "client_id": client_id}, timeout=30)
+    if response.status_code >= 400:
+        await reply(502, f"Garmin recusou a troca do código (HTTP {response.status_code}).")
+        return True
+    refresh = response.json().get("refresh_token", "")
+    await reply(200, "<h1>Autorizado.</h1><p>Copie o valor abaixo e cadastre como "
+                     "variável secreta <b>GARMIN_REFRESH_TOKEN</b> na sua hospedagem. "
+                     "Ele não fica salvo neste servidor.</p>"
+                     f"<pre>{refresh}</pre>")
+    return True
 
 class BearerAuthMiddleware:
     """Protect every MCP HTTP request with one server-side bearer token."""
@@ -577,6 +770,8 @@ class BearerAuthMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+        if await _oauth_route(scope, receive, send):
             return
 
         authorization = next(
