@@ -2,6 +2,7 @@ import os
 import json
 import time
 import hmac
+import threading
 import zipfile
 from io import BytesIO
 from datetime import date, datetime, timedelta
@@ -86,32 +87,82 @@ def get_garmin_token() -> str:
     return token
 
 
+# Garmin's Personal API rate-limits bursts (HTTP 429). One daily-health
+# call fans out to 8 endpoints per day, and several clients asking in the
+# same morning used to exhaust the budget. Serialize every Garmin request
+# behind one lock, space them out, retry 429/5xx with backoff, and cache
+# successful JSON responses: 10 min for ranges touching today, 6 h for
+# fully past ranges. Errors are never cached.
+_garmin_lock = threading.Lock()
+_last_request_at = 0.0
+MIN_REQUEST_INTERVAL = 0.4
+RETRY_WAITS = (5, 15, 45)
+_response_cache: dict[str, tuple[float, Any]] = {}
+
+
+def _cache_ttl(path: str, params: dict | None) -> float:
+    today = date.today().isoformat()
+    dates = [str(v) for v in (params or {}).values() if isinstance(v, str)]
+    dates += [part for part in path.split("/") if len(part) == 10 and part[4] == "-"]
+    if dates and max(dates) < today:
+        return 6 * 60 * 60
+    return 10 * 60
+
+
+def _garmin_request(method: str, path: str, params: dict | None = None,
+                    json_body: Any = None) -> httpx.Response:
+    global _last_request_at, _cached_token, _token_created_at
+    with _garmin_lock:
+        for attempt in range(len(RETRY_WAITS) + 1):
+            wait = MIN_REQUEST_INTERVAL - (time.time() - _last_request_at)
+            if wait > 0:
+                time.sleep(wait)
+            token = get_garmin_token()
+            with httpx.Client(timeout=HTTP_TIMEOUT) as client:
+                response = client.request(
+                    method,
+                    f"{BASE_URL}{path}",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/json",
+                    },
+                    params=params,
+                    json=json_body,
+                )
+            _last_request_at = time.time()
+            if response.status_code == 401 and attempt == 0:
+                # Stale cached token: drop it and retry once with a fresh one.
+                _cached_token = None
+                _token_created_at = 0.0
+                continue
+            if response.status_code == 429 or response.status_code >= 500:
+                if attempt < len(RETRY_WAITS):
+                    retry_after = response.headers.get("Retry-After", "")
+                    delay = RETRY_WAITS[attempt]
+                    if retry_after.isdigit():
+                        delay = min(max(int(retry_after), delay), 60)
+                    time.sleep(delay)
+                    continue
+            response.raise_for_status()
+            return response
+    raise RuntimeError("Garmin request failed after retries.")
+
+
 def garmin_get(path: str, params: dict | None = None) -> Any:
-    token = get_garmin_token()
-    with httpx.Client(timeout=HTTP_TIMEOUT) as client:
-        response = client.get(
-            f"{BASE_URL}{path}",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json"
-            },
-            params=params
-        )
-        response.raise_for_status()
-        if not response.content:
-            return None
-        return response.json()
+    key = json.dumps([path, params], sort_keys=True)
+    cached = _response_cache.get(key)
+    if cached and time.time() - cached[0] < _cache_ttl(path, params):
+        return cached[1]
+    response = _garmin_request("GET", path, params=params)
+    if not response.content:
+        return None
+    data = response.json()
+    _response_cache[key] = (time.time(), data)
+    return data
 
 
 def garmin_get_bytes(path: str) -> bytes:
-    token = get_garmin_token()
-    with httpx.Client(timeout=HTTP_TIMEOUT) as client:
-        response = client.get(
-            f"{BASE_URL}{path}",
-            headers={"Authorization": f"Bearer {token}"}
-        )
-        response.raise_for_status()
-        return response.content
+    return _garmin_request("GET", path).content
 
 
 def _as_list(payload: Any) -> list:
@@ -349,19 +400,9 @@ def get_garmin_coach_week(calendar_date: str | None = None,
             f'lang:"en-US", firstDayOfWeek:"{first_day_of_week}")}}'
         )
     }
-    token = get_garmin_token()
-    with httpx.Client(timeout=HTTP_TIMEOUT) as client:
-        response = client.post(
-            f"{BASE_URL}/graphql-gateway/graphql",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json",
-                "Content-Type": "application/json",
-            },
-            json=query,
-        )
-        response.raise_for_status()
-        payload = response.json()
+    payload = _garmin_request(
+        "POST", "/graphql-gateway/graphql", json_body=query
+    ).json()
 
     if payload.get("errors"):
         return _json({
