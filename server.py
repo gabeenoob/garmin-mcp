@@ -5,7 +5,8 @@ import hmac
 import threading
 import zipfile
 from io import BytesIO
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import httpx
@@ -33,13 +34,22 @@ TOKEN_TTL_SECONDS = 23 * 60 * 60
 HTTP_TIMEOUT = 90.0
 
 
+def _today() -> date:
+    """Today in the operator's timezone (GARMIN_TIMEZONE, default UTC)."""
+    name = os.getenv("GARMIN_TIMEZONE", "UTC")
+    try:
+        return datetime.now(ZoneInfo(name)).date()
+    except Exception:
+        return datetime.now(timezone.utc).date()
+
+
 def _json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, default=str)
 
 
 def _date_range(start_date: str | None, end_date: str | None,
                 default_days: int = 7, max_days: int = 366) -> tuple[date, date]:
-    end = date.fromisoformat(end_date) if end_date else date.today()
+    end = date.fromisoformat(end_date) if end_date else _today()
     start = date.fromisoformat(start_date) if start_date else end - timedelta(days=default_days - 1)
     if start > end:
         raise ValueError("start_date não pode ser posterior a end_date.")
@@ -101,7 +111,7 @@ _response_cache: dict[str, tuple[float, Any]] = {}
 
 
 def _cache_ttl(path: str, params: dict | None) -> float:
-    today = date.today().isoformat()
+    today = _today().isoformat()
     dates = [str(v) for v in (params or {}).values() if isinstance(v, str)]
     dates += [part for part in path.split("/") if len(part) == 10 and part[4] == "-"]
     if dates and max(dates) < today:
@@ -143,9 +153,14 @@ def _garmin_request(method: str, path: str, params: dict | None = None,
                         delay = min(max(int(retry_after), delay), 60)
                     time.sleep(delay)
                     continue
-            response.raise_for_status()
+            if response.status_code >= 400:
+                raise RuntimeError(
+                    f"Garmin API {method} {path} -> HTTP "
+                    f"{response.status_code}: {response.text[:300]}")
             return response
-    raise RuntimeError("Garmin request failed after retries.")
+    raise RuntimeError(
+        f"Garmin API {method} {path} falhou após retries "
+        "(limite de consultas ou erro do servidor).")
 
 
 def garmin_get(path: str, params: dict | None = None) -> Any:
@@ -289,12 +304,14 @@ def get_activity_details(activity_id: str) -> str:
 def get_activity_fit_data(activity_id: str,
                           include_records: bool = True,
                           max_records: int = 5000,
-                          record_offset: int = 0) -> str:
+                          record_offset: int = 0,
+                          summary: bool = True) -> str:
     """
     Baixa e decodifica o FIT original de uma atividade.
-    Mantém todas as mensagens FIT reconhecidas e não reconhecidas pelo parser.
-    Para registros por segundo, use record_offset e max_records para paginar;
-    a resposta informa total e próximo offset quando houver mais registros.
+    Por padrão (summary=True) retorna só as mensagens de resumo
+    (session, lap, activity, workout e afins) e a contagem das demais,
+    para a resposta não ficar gigante. Com summary=False, mantém todas
+    as mensagens; use record_offset/max_records para paginar os records.
     """
     if not activity_id.isdigit():
         return "Erro: activity_id deve conter apenas números."
@@ -306,7 +323,17 @@ def get_activity_fit_data(activity_id: str,
     fit_data = _fit_messages(
         garmin_get_bytes(f"/download-service/files/activity/{activity_id}")
     )
-    total_records = len(fit_data.get("record", []))
+    if summary:
+        keep = {"session", "lap", "activity", "workout", "workout_step",
+                "training_file", "file_id", "device_info", "zones_target",
+                "sport", "event", "split", "split_summary"}
+        counts = {name: len(msgs) for name, msgs in fit_data.items()}
+        fit_data = {name: msgs for name, msgs in fit_data.items()
+                    if name in keep}
+        fit_data["_contagem_mensagens"] = counts
+        total_records = counts.get("record", 0)
+    else:
+        total_records = len(fit_data.get("record", []))
     next_offset = None
     if include_records:
         records = fit_data.get("record", [])
@@ -390,7 +417,7 @@ def get_garmin_coach_week(calendar_date: str | None = None,
     disponibilizar para a data informada. Sem data, usa hoje.
     Inclui metadados do plano e resumos dos treinos; não cria nem altera treinos.
     """
-    target_date = date.fromisoformat(calendar_date) if calendar_date else date.today()
+    target_date = date.fromisoformat(calendar_date) if calendar_date else _today()
     if first_day_of_week not in ("monday", "sunday"):
         return "Erro: first_day_of_week deve ser 'monday' ou 'sunday'."
 
