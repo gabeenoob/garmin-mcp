@@ -287,6 +287,12 @@ export default {
 
 Sem essas variáveis, o servidor chama a Garmin diretamente, como antes. O proxy só transporta a geração do token; os dados continuam vindo direto da Garmin para o seu servidor. Nunca coloque a sua chave no código do Worker nem no repositório: ela fica só nos segredos do Worker e nas variáveis do servidor.
 
+## Enviar treinos ao relógio (opcional, não oficial)
+
+A Personal API da Garmin é somente leitura: ela não cria treinos. Criar, agendar e enviar um treino estruturado ao relógio só é possível pelo login da conta usado pelo aplicativo Garmin Connect. Este servidor inclui ferramentas opcionais para isso (`create_running_workout`, `list_workouts`, `schedule_workout`, `push_workout_to_device`, `delete_workout`), usando a biblioteca comunitária `garminconnect`.
+
+Elas ficam **desativadas por padrão**. Para ativar na sua instância, defina `GARMIN_EMAIL` e `GARMIN_PASSWORD` nas variáveis secretas do seu servidor. Entenda os riscos antes: é um caminho não oficial, fora dos termos da API oficial da Garmin, os endpoints internos podem mudar sem aviso, e a senha da sua conta passa a existir como segredo na sua hospedagem. Quem não definir essas variáveis continua com um servidor somente leitura, como antes.
+
 ## Limitações conhecidas
 
 - A disponibilidade e o formato dos dados dependem da Garmin Personal API e da conta do usuário.
