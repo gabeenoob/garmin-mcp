@@ -445,6 +445,127 @@ def get_activity_types() -> str:
     """Lista os tipos de atividade reconhecidos pela Garmin Connect."""
     return _json(garmin_get("/activity-service/activity/activityTypes/simple"))
 
+# --- Optional workout writing (unofficial) ---------------------------------
+# The Garmin Personal API is read-only. Creating/scheduling/pushing workouts
+# is only possible through the account login used by the Garmin Connect app,
+# via the community `garminconnect` library. This is OFF unless the operator
+# sets GARMIN_EMAIL and GARMIN_PASSWORD on their own instance. Credentials
+# belong in secret env vars, never in this repository. Unofficial endpoints
+# can change without notice and are outside Garmin's official API terms.
+_workout_client = None
+_workout_lock = threading.Lock()
+
+
+def _get_workout_client():
+    global _workout_client
+    email = os.getenv("GARMIN_EMAIL")
+    password = os.getenv("GARMIN_PASSWORD")
+    if not email or not password:
+        raise RuntimeError(
+            "Escrita de treinos desativada: defina GARMIN_EMAIL e "
+            "GARMIN_PASSWORD nas variáveis secretas da sua instância."
+        )
+    with _workout_lock:
+        if _workout_client is None:
+            from garminconnect import Garmin
+
+            client = Garmin(email, password)
+            client.login(tokenstore=os.getenv("GARMIN_TOKENSTORE", "/tmp/garmin-tokens"))
+            _workout_client = client
+        return _workout_client
+
+
+@mcp.tool()
+def create_running_workout(name: str,
+                           warmup_minutes: float = 5,
+                           repeat: int = 1,
+                           work_minutes: float = 20,
+                           hr_low: int | None = None,
+                           hr_high: int | None = None,
+                           recovery_minutes: float = 2,
+                           cooldown_minutes: float = 5) -> str:
+    """
+    Cria um treino estruturado de corrida na biblioteca do Garmin Connect
+    (requer GARMIN_EMAIL/GARMIN_PASSWORD na instância). Estrutura: aquecimento,
+    `repeat` x (trabalho com alvo opcional de FC hr_low-hr_high + recuperação),
+    desaquecimento. Retorna o workoutId; use schedule_workout para agendar e
+    push_workout_to_device para enviar ao relógio.
+    """
+    from garminconnect.workout import (
+        RunningWorkout,
+        WorkoutSegment,
+        create_cooldown_step,
+        create_interval_step,
+        create_repeat_group,
+        create_warmup_step,
+    )
+
+    steps = []
+    order = 1
+    if warmup_minutes > 0:
+        steps.append(create_warmup_step(warmup_minutes * 60, order))
+        order += 1
+    target = None
+    if hr_low and hr_high:
+        target = {"workoutTargetTypeId": 4, "workoutTargetTypeKey": "heart.rate.zone"}
+    work = create_interval_step(
+        work_minutes * 60, order,
+        target_type=target,
+        target_value_one=float(hr_low) if hr_low else None,
+        target_value_two=float(hr_high) if hr_high else None,
+    )
+    if repeat > 1:
+        recovery = create_interval_step(recovery_minutes * 60, order + 1)
+        steps.append(create_repeat_group(repeat, [work, recovery], order))
+        order += 1
+    else:
+        steps.append(work)
+        order += 1
+    if cooldown_minutes > 0:
+        steps.append(create_cooldown_step(cooldown_minutes * 60, order))
+
+    workout = RunningWorkout(
+        workoutName=name,
+        estimatedDurationInSecs=int(
+            (warmup_minutes + repeat * (work_minutes + recovery_minutes)
+             + cooldown_minutes) * 60
+        ),
+        workoutSegments=[WorkoutSegment(
+            segmentOrder=1,
+            sportType={"sportTypeId": 1, "sportTypeKey": "running", "displayOrder": 1},
+            workoutSteps=steps,
+        )],
+    )
+    result = _get_workout_client().upload_running_workout(workout)
+    return _json(result)
+
+
+@mcp.tool()
+def list_workouts(limit: int = 20) -> str:
+    """Lista treinos da biblioteca do Garmin Connect (requer login da conta)."""
+    return _json(_get_workout_client().get_workouts(0, limit))
+
+
+@mcp.tool()
+def schedule_workout(workout_id: str, date_str: str) -> str:
+    """Agenda um treino existente no calendário Garmin (data AAAA-MM-DD)."""
+    date.fromisoformat(date_str)
+    return _json(_get_workout_client().schedule_workout(workout_id, date_str))
+
+
+@mcp.tool()
+def push_workout_to_device(workout_id: str) -> str:
+    """Envia um treino existente direto ao relógio principal da conta."""
+    client = _get_workout_client()
+    device = client.get_primary_training_device() or {}
+    device_id = device.get("deviceId") or device.get("id")
+    return _json(client.push_workout_to_device(workout_id, device_id))
+
+
+@mcp.tool()
+def delete_workout(workout_id: str) -> str:
+    """Exclui um treino da biblioteca do Garmin Connect."""
+    return _json(_get_workout_client().delete_workout(workout_id))
 
 class BearerAuthMiddleware:
     """Protect every MCP HTTP request with one server-side bearer token."""
