@@ -445,6 +445,69 @@ def get_activity_types() -> str:
     """Lista os tipos de atividade reconhecidos pela Garmin Connect."""
     return _json(garmin_get("/activity-service/activity/activityTypes/simple"))
 
+@mcp.tool()
+def get_scheduled_workouts(start_date: str, end_date: str) -> str:
+    """
+    Lista treinos agendados no calendário Garmin no período (AAAA-MM-DD),
+    via Training API oficial. Inclui os agendados por este servidor; treinos
+    do Garmin Coach podem ou não aparecer, conforme a Garmin expõe.
+    """
+    date.fromisoformat(start_date); date.fromisoformat(end_date)
+    return _json(_official_request(
+        "GET",
+        "https://apis.garmin.com/training-api/schedule"
+        f"?startDate={start_date}&endDate={end_date}"))
+
+
+@mcp.tool()
+def unschedule_workout(schedule_id: str) -> str:
+    """Desagenda um treino do calendário sem excluir da biblioteca."""
+    return _json(_official_request(
+        "DELETE",
+        f"https://apis.garmin.com/training-api/schedule/{schedule_id}"))
+
+
+@mcp.tool()
+def get_workout(workout_id: str) -> str:
+    """Lê um treino da biblioteca pela Training API oficial."""
+    return _json(_official_request(
+        "GET", f"https://apis.garmin.com/training-api/workout/v2/{workout_id}"))
+
+
+@mcp.tool()
+def update_running_workout(workout_id: str, name: str,
+                           warmup_minutes: float = 5, repeat: int = 1,
+                           work_minutes: float = 20,
+                           hr_low: int | None = None, hr_high: int | None = None,
+                           recovery_minutes: float = 2,
+                           cooldown_minutes: float = 5) -> str:
+    """Substitui a estrutura de um treino existente (mesmos parâmetros da criação)."""
+    current = _official_request(
+        "GET", f"https://apis.garmin.com/training-api/workout/v2/{workout_id}")
+    created = _official_create_running_workout(
+        name, warmup_minutes, repeat, work_minutes, hr_low, hr_high,
+        recovery_minutes, cooldown_minutes)
+    temp_id = created.get("workoutId")
+    created["workoutId"] = int(workout_id)
+    created["ownerId"] = current.get("ownerId")
+    try:
+        return _json(_official_request(
+            "PUT",
+            f"https://apis.garmin.com/training-api/workout/v2/{workout_id}",
+            created))
+    finally:
+        if temp_id and int(temp_id) != int(workout_id):
+            _official_request(
+                "DELETE",
+                f"https://apis.garmin.com/training-api/workout/v2/{temp_id}")
+
+
+@mcp.tool()
+def get_user_permissions() -> str:
+    """Permissões que o usuário concedeu ao app (ex.: WORKOUT_IMPORT)."""
+    return _json(_official_request(
+        "GET", "https://apis.garmin.com/partner-gateway/rest/user/permissions"))
+
 # --- Optional workout writing (unofficial) ---------------------------------
 # The Garmin Personal API is read-only. Creating/scheduling/pushing workouts
 # is only possible through the account login used by the Garmin Connect app,
