@@ -100,7 +100,7 @@ def get_garmin_token() -> str:
 # Garmin's Personal API rate-limits bursts (HTTP 429). One daily-health
 # call fans out to 8 endpoints per day, and several clients asking in the
 # same morning used to exhaust the budget. Serialize every Garmin request
-# behind one lock, space them out, retry 429/5xx with backoff, and cache
+# behind one lock, space them out, fail fast on 429, and cache
 # successful JSON responses: 10 min for ranges touching today, 6 h for
 # fully past ranges. Errors are never cached.
 _garmin_lock = threading.Lock()
@@ -121,9 +121,16 @@ def _cache_ttl(path: str, params: dict | None) -> float:
 
 def _garmin_request(method: str, path: str, params: dict | None = None,
                     json_body: Any = None) -> httpx.Response:
+    """One Garmin request, serialized and spaced, failing fast.
+
+    A 429 is returned immediately as a structured error instead of
+    sleeping through long backoffs: holding the lock while waiting used
+    to queue every other tool behind minutes of retries. A 5xx gets a
+    single short retry, with the wait outside the lock.
+    """
     global _last_request_at, _cached_token, _token_created_at
-    with _garmin_lock:
-        for attempt in range(len(RETRY_WAITS) + 1):
+    for attempt in range(3):
+        with _garmin_lock:
             wait = MIN_REQUEST_INTERVAL - (time.time() - _last_request_at)
             if wait > 0:
                 time.sleep(wait)
@@ -140,24 +147,19 @@ def _garmin_request(method: str, path: str, params: dict | None = None,
                     json=json_body,
                 )
             _last_request_at = time.time()
-            if response.status_code == 401 and attempt == 0:
-                # Stale cached token: drop it and retry once with a fresh one.
-                _cached_token = None
-                _token_created_at = 0.0
-                continue
-            if response.status_code == 429 or response.status_code >= 500:
-                if attempt < len(RETRY_WAITS):
-                    retry_after = response.headers.get("Retry-After", "")
-                    delay = RETRY_WAITS[attempt]
-                    if retry_after.isdigit():
-                        delay = min(max(int(retry_after), delay), 60)
-                    time.sleep(delay)
-                    continue
-            if response.status_code >= 400:
-                raise RuntimeError(
-                    f"Garmin API {method} {path} -> HTTP "
-                    f"{response.status_code}: {response.text[:300]}")
-            return response
+        if response.status_code == 401 and attempt == 0:
+            # Stale cached token: drop it and retry once with a fresh one.
+            _cached_token = None
+            _token_created_at = 0.0
+            continue
+        if response.status_code >= 500 and attempt == 0:
+            time.sleep(5)
+            continue
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"Garmin API {method} {path} -> HTTP "
+                f"{response.status_code}: {response.text[:300]}")
+        return response
     raise RuntimeError(
         f"Garmin API {method} {path} falhou após retries "
         "(limite de consultas ou erro do servidor).")
