@@ -106,6 +106,12 @@ def get_garmin_token() -> str:
 _garmin_lock = threading.Lock()
 _last_request_at = 0.0
 MIN_REQUEST_INTERVAL = 0.4
+# Garmin's Personal API allows about 5 requests per minute; a daily-health
+# call alone fans out to 8 endpoints. Keep a sliding window of at most 4
+# requests per 60 s so bursts stay under the limit instead of 429-ing.
+RATE_LIMIT_REQUESTS = 4
+RATE_LIMIT_WINDOW = 60.0
+_request_times: list[float] = []
 RETRY_WAITS = (5, 15, 45)
 _response_cache: dict[str, tuple[float, Any]] = {}
 
@@ -131,9 +137,18 @@ def _garmin_request(method: str, path: str, params: dict | None = None,
     global _last_request_at, _cached_token, _token_created_at
     for attempt in range(3):
         with _garmin_lock:
+            now = time.time()
+            _request_times[:] = [t for t in _request_times
+                                 if now - t < RATE_LIMIT_WINDOW]
+            if len(_request_times) >= RATE_LIMIT_REQUESTS:
+                time.sleep(RATE_LIMIT_WINDOW - (now - _request_times[0]) + 0.5)
+                now = time.time()
+                _request_times[:] = [t for t in _request_times
+                                     if now - t < RATE_LIMIT_WINDOW]
             wait = MIN_REQUEST_INTERVAL - (time.time() - _last_request_at)
             if wait > 0:
                 time.sleep(wait)
+            _request_times.append(time.time())
             token = get_garmin_token()
             with httpx.Client(timeout=HTTP_TIMEOUT) as client:
                 response = client.request(
