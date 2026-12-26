@@ -866,10 +866,20 @@ async def _oauth_route(scope, receive, send) -> bool:
     if response.status_code >= 400:
         await reply(502, f"Garmin recusou a troca do código (HTTP {response.status_code}).")
         return True
-    refresh = response.json().get("refresh_token", "")
-    await reply(200, "<h1>Autorizado.</h1><p>Copie o valor abaixo e cadastre como "
-                     "variável secreta <b>GARMIN_REFRESH_TOKEN</b> na sua hospedagem. "
-                     "Ele não fica salvo neste servidor.</p>"
+    payload = response.json()
+    refresh = payload.get("refresh_token", "")
+    # Keep tokens in memory so writing works immediately after consent,
+    # without a manual copy/paste round-trip. They are lost on restart;
+    # the env var remains the durable copy for operators who set it.
+    _official_token.update(
+        access_token=payload.get("access_token", ""),
+        refresh_token=refresh,
+        expires_at=time.time() + int(payload.get("expires_in", 86400)),
+    )
+    await reply(200, "<h1>Autorizado.</h1><p>O servidor já está usando esta "
+                     "autorização. Para ela sobreviver a reinícios, copie o valor "
+                     "abaixo e cadastre como variável secreta "
+                     "<b>GARMIN_REFRESH_TOKEN</b> na sua hospedagem.</p>"
                      f"<pre>{refresh}</pre>")
     return True
 
