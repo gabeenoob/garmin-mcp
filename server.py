@@ -549,8 +549,11 @@ def update_running_workout(workout_id: str, name: str,
 @mcp.tool()
 def get_user_permissions() -> str:
     """Permissões que o usuário concedeu ao app (ex.: WORKOUT_IMPORT)."""
-    return _json(_official_request(
-        "GET", "https://apis.garmin.com/partner-gateway/rest/user/permissions"))
+    try:
+        return _json(_official_request(
+            "GET", "https://apis.garmin.com/partner-gateway/rest/user/permissions"))
+    except Exception as exc:
+        return _json({"erro": f"{type(exc).__name__}: {exc}"})
 
 # --- Optional workout writing (unofficial) ---------------------------------
 # The Garmin Personal API is read-only. Creating/scheduling/pushing workouts
@@ -728,7 +731,10 @@ def _official_access_token() -> str:
               "client_id": client_id},
         timeout=30,
     )
-    response.raise_for_status()
+    if response.status_code >= 400:
+        raise RuntimeError(
+            f"Garmin token refresh -> HTTP {response.status_code}: "
+            f"{response.text[:300]}")
     payload = response.json()
     _official_token.update(
         access_token=payload["access_token"],
