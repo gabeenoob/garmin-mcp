@@ -375,11 +375,13 @@ def get_activity_fit_data(activity_id: str,
 
 @mcp.tool()
 def get_daily_health_history(start_date: str | None = None,
-                             end_date: str | None = None) -> str:
+                             end_date: str | None = None,
+                             full: bool = False) -> str:
     """
     Consulta histórico diário Garmin: resumo, passos, estresse, Body Battery,
     frequência cardíaca diária, HRV, sono e SpO2. Sem datas, últimos 7 dias.
     Os dados são retornados como fornecidos pela Garmin, sem criar métricas.
+    Por padrão busca só o essencial (resumo, sono, Body Battery, HRV) para caber na cota de ~5 requisições/hora da Personal API; full=True busca todos os 8 blocos.
     """
     start, end = _date_range(start_date, end_date, default_days=7, max_days=31)
     days = []
@@ -411,6 +413,9 @@ def get_daily_health_history(start_date: str | None = None,
                 f"/wellness-service/wellness/daily/spo2acclimation/{day}", None
             )
         }
+        if not full:
+            endpoints = {k: endpoints[k] for k in
+                         ("resumo_diario", "sono", "body_battery", "hrv")}
         for label, (path, params) in endpoints.items():
             try:
                 day_data[label] = garmin_get(path, params=params)
